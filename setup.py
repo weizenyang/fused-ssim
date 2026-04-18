@@ -44,7 +44,27 @@ def configure_cuda():
             compiler_args["nvcc"].extend(fallback_archs)
             detected_arch = "multiple architectures"
 
-    return CppExtension, "ssim.cu", "fused_ssim_cuda", compiler_args, [], detected_arch
+    if sys.platform == "win32":
+        # rpcndr.h defines `small` as `char`, which breaks torch CUDA headers (`bool small` param).
+        compiler_args["nvcc"].extend(
+            (
+                "-DUSE_CUDA",
+                "-Xcompiler",
+                "/DUSE_CUDA",
+                "-DRPC_NO_SMALL",
+                "-Xcompiler",
+                "/DRPC_NO_SMALL",
+            )
+        )
+        _win_fix = os.path.normpath(
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "torch_cuda_win_fix.h")
+        )
+        compiler_args["nvcc"].extend(("-include", _win_fix))
+        compiler_args["cxx"] = ["/DRPC_NO_SMALL", "/DUSE_CUDA"] + compiler_args["cxx"]
+
+    # CUDAExtension links cudart / torch_cuda / c10_cuda; CppExtension does not (LNK2001 on Windows).
+    ext_cls = CppExtension if torch.version.hip else CUDAExtension
+    return ext_cls, "ssim.cu", "fused_ssim_cuda", compiler_args, [], detected_arch
 
 
 def configure_mps():
@@ -79,7 +99,7 @@ if torch.cuda.is_available():
     extension_type, extension_file, build_name, compiler_args, link_args, detected_arch = configure_cuda()
 elif torch.mps.is_available():
     extension_type, extension_file, build_name, compiler_args, link_args, detected_arch = configure_mps()
-elif hasattr(torch, 'xpu'):
+elif hasattr(torch, "xpu") and torch.xpu.is_available():
     extension_type, extension_file, build_name, compiler_args, link_args, detected_arch = configure_xpu()
 else:
     extension_type, extension_file, build_name, compiler_args, link_args, detected_arch = configure_cuda()
@@ -88,10 +108,10 @@ else:
 class CustomBuildExtension(BuildExtension):
     def build_extensions(self):
         # For SYCL, override compiler to use icpx
-        if 'xpu' in build_name:
-            self.compiler.compiler_so = ['icpx'] + self.compiler.compiler_so[1:]
-            self.compiler.compiler_cxx = ['icpx'] + self.compiler.compiler_cxx[1:]
-            self.compiler.linker_so = ['icpx'] + self.compiler.linker_so[1:]
+        if "xpu" in build_name and hasattr(self.compiler, "compiler_so"):
+            self.compiler.compiler_so = ["icpx"] + self.compiler.compiler_so[1:]
+            self.compiler.compiler_cxx = ["icpx"] + self.compiler.compiler_cxx[1:]
+            self.compiler.linker_so = ["icpx"] + self.compiler.linker_so[1:]
 
         arch_info = f"Building with GPU architecture: {detected_arch if detected_arch else 'multiple architectures'}"
         print("\n" + "="*50)

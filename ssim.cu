@@ -1,8 +1,16 @@
+#if defined(_WIN32) || defined(_WIN64)
+// Windows headers may #define small char; torch uses a parameter named `small` in CUDA headers.
+#pragma push_macro("small")
+#undef small
+#endif
 #include <torch/extension.h>
 #include <cooperative_groups.h>
 #include <algorithm>
 #include <iostream>
 #include <c10/cuda/CUDAGuard.h>
+#if defined(_WIN32) || defined(_WIN64)
+#pragma pop_macro("small")
+#endif
 
 namespace cg = cooperative_groups;
 
